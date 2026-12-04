@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>経費を送る</title>
+<link rel="stylesheet" href="https://purea2.github.io/ui-kit/ui-kit.css">
+<link rel="stylesheet" href="style.css">
+<style>
+  .shot { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  .thumb .shot { max-height: 180px; object-fit: cover; object-position: top; }
+  .mini { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .mini.go { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 700; }
+  .card .row.tools { margin-top: 8px; gap: 6px; flex-wrap: wrap; }
+  .msg { text-align: center; color: var(--muted); padding: 40px 16px; }
+  .tabs[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div class="demo-note" id="demo-note" hidden>ためしの画面です。読み取りは決まった中身を返し、送った物はこの画面の中だけで動きます（どこにも送りません）。</div>
+<div class="tabs" role="tablist" id="tabs" hidden>
+  <button role="tab" aria-selected="true" data-tab="staff" class="uk-press">経費を送る</button>
+  <button role="tab" aria-selected="false" data-tab="keiri" class="uk-press">届いた経費（経理）</button>
+</div>
+
+<!-- ======== 社員の画面 ======== -->
+<section class="view on" id="staff">
+  <div class="phone" id="staff-home">
+    <h1>経費を送る</h1>
+    <p class="sub" id="me-line">　</p>
+    <div class="notice" id="notice" hidden><div>🔔</div><div id="notice-text"></div></div>
+    <div id="home-main"><p class="msg"><span class="uk-spin"></span>　開いています…</p></div>
+    <div id="home-buttons" hidden>
+      <button class="big uk-press uk-strong" id="shoot">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
+        領収書を撮る
+      </button>
+      <input type="file" id="file" accept="image/*" hidden>
+      <button class="big2 uk-press" id="norcpt">領収書が無い物を入れる（電車・ETC など）</button>
+      <button class="big2 uk-press" id="car" style="margin-top:8px">車で走った分を入れる（自分の車）</button>
+      <p class="sub" style="text-align:center;margin-top:8px">交通系ICの履歴のスクショも、そのまま送れます</p>
+      <h2>送った物</h2>
+      <div id="my-list"></div>
+    </div>
+  </div>
+
+  <div class="phone" id="staff-check" hidden>
+    <div class="row" style="margin:6px 0 10px">
+      <button class="btn uk-press" id="check-back">← やめる</button>
+      <h1 class="grow" style="margin:0 0 0 6px">中身を確かめる</h1>
+    </div>
+    <div id="check-body"></div>
+  </div>
+</section>
+
+<!-- ======== 経理の画面 ======== -->
+<section class="view" id="keiri">
+  <div class="wide">
+    <h1>届いた経費</h1>
+    <p class="sub">社員がアプリから送った物です。中身と写真を確かめて「受け取る」か「戻す」を押します。</p>
+    <div class="bar">
+      <select id="k-month"></select>
+      <select id="k-person"><option value="">全員</option></select>
+      <span class="grow"></span>
+      <button class="btn primary uk-press" id="make-sheet">精算書（エクセル）を出す</button>
+      <button class="btn uk-press" id="make-jdl">JDLに入れる形を見る</button>
+    </div>
+    <div class="counts" id="k-counts"></div>
+    <table class="list">
+      <thead><tr><th>写真</th><th>送った人</th><th>月日</th><th>科目</th><th>案件名</th><th>取引先</th><th>内容</th><th>税区</th><th>金額</th><th>状態</th><th></th></tr></thead>
+      <tbody id="k-rows"></tbody>
+    </table>
+    <div class="cards-only" id="k-cards"></div>
+    <p class="sub" style="margin-top:10px">「JDLに入れる形」は、いま JDL に入っている形（人ごと・科目ごとの合計を月末に1行、貸方は未払費用）に合わせています。</p>
+  </div>
+</section>
+
+<div class="uk-sheet" id="sheet"><div class="uk-panel" id="sheet-panel"></div></div>
+<datalist id="naiyo-list"></datalist>
+
+<script charset="utf-8" src="https://static.worksmobile.net/static/wm/woff/edge/3.7.4/sdk.js"></script>
+<script src="https://purea2.github.io/ui-kit/ui-kit.js"></script>
+<script src="config.js"></script>
+<script src="demo.js"></script>
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const yen = n => '¥' + Number(n || 0).toLocaleString('ja-JP');
+  const num = n => Number(n || 0).toLocaleString('ja-JP');
+  const md = d => { const p = String(d || '').split('-'); return p.length === 3 ? `${+p[1]}/${+p[2]}` : ''; };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const DEMO = !CONFIG.gasUrl || !CONFIG.woffId;
+
+  // ui-kit が読めない時の代わり（知らせとせり上がる画面だけ）
+  let ui = window.UK;
+  if (!ui) {
+    document.documentElement.classList.add('no-uk');
+    let tEl = null, tTimer = 0;
+    ui = {
+      toast(msg, opt = {}) {
+        if (tEl) tEl.remove(); clearTimeout(tTimer);
+        tEl = document.createElement('div');
+        tEl.className = 'nouk-toast' + (opt.error ? ' err' : '');
+        tEl.innerHTML = `<span style="flex:1">${esc(msg)}</span>`;
+        if (opt.undo) { const b = document.createElement('button'); b.textContent = '取り消す'; b.onclick = () => { opt.undo(); tEl.remove(); }; tEl.append(b); }
+        document.body.append(tEl);
+        const el = tEl; tTimer = setTimeout(() => el.remove(), 6000);
+      },
+      sheet: { open: e => e.classList.add('uk-on'), close: e => e.classList.remove('uk-on') },
+      enter() {}, skeleton(box, n) { box.innerHTML = '<div class="card muted">…</div>'.repeat(n); },
+    };
+  }
+
+  // ---- 受付とのやりとり ----
+  let token = '';
+  async function api(body) {
+    if (DEMO) return window.DEMO_API(body);
+    const res = await fetch(CONFIG.gasUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token }, body)) });
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.error || 'error');
+    return j;
+  }
+  const ERR = {
+    not_signed_in: 'ラインワークスから開いてください', not_member: 'ラインワークスのログインが切れました。開き直してください', other_company: 'この会社の人だけが使えます',
+    not_ready: 'アプリの準備がまだ終わっていません', not_keiri: '経理の人だけができます', no_item: 'その経費が見つかりません（取り下げられたかもしれません）',
+    already_ok: '経理がもう受け取ったので、取り下げできません', not_back: 'もう送り直してあります', bad_date: '月日を確かめてください（先の日付や、1年より前は送れません）',
+    bad_amount: '金額を確かめてください', bad_km: 'メーターの数字を確かめてください', need_fields: '案件名・取引先・内容を入れてください', too_long: '文字が長すぎます',
+    bad_image: '写真を読み込めませんでした。もう一度撮ってください', bad_photo: '写真を撮ってから時間がたちました。もう一度撮ってください', nothing_ok: '受け取った物がまだありません',
+    no_photo: '写真がありません', busy: '混み合っています。少し待って、もう一度やってください', bad_rows: 'もう一度やり直してください', need_reason: '戻す理由を選んでください', demo_no_file: 'ためしの画面なので、ファイルは出ません。本物ではここでエクセルが保存されます', demo_no_photo: 'ためしの画面なので、写真は出ません',
+    'Failed to fetch': '電波の良い所で、もう一度やってください',
+  };
+  const errText = e => ERR[e.message] || ('うまくいきませんでした（' + e.message + '）');
+  const fail = e => ui.toast(errText(e), { error: true });
+
+  // ---- 手元に持つ物 ----
+  let me = null, KAMOKU = [], ZEI = [], ANKEN = [], payees = [], KM_YEN = 14.4, today = '', items = [];
+  let kItems = [], kMonth = '', kMonths = [], kLoaded = false;
+  // JDLの科目コード（JDLの仕訳データ入力の画面から。？はまだ分からない）
+  const JDL_CODE = { '旅費交通費': '8471', '燃料費': '8611', '会議費': '8521', '交際費': '8491', '消耗品費': '8621', '福利厚生費': '8451', '通信費': '8481', '支払手数料': '8681', '租税公課': '？', '新聞図書費': '？' };
+  const JDL_ZEI = { '10%': ['31', '10'], '適格10%': ['31', '10'], '8%': ['31', '9'], '適格8%': ['31', '9'], '非課税': ['34', ''] };
+  // 精算書の経理確認欄の並び（今の書式と同じ。燃料費だけ、空いていた行に足した）
+  const SHEET_KAMOKU = ['会議費', '交際費', '消耗品費', '福利厚生費', '通信費', '支払手数料', '租税公課', '旅費交通費', '新聞図書費', '燃料費'];
+  const ZCOLS = ['8%', '適格8%', '10%', '適格10%', '非課税'];
+  const NAIYO = ['駐車場代', 'ガソリン代', '高速代', '電車', '飲食代', '打合せ'];
+  $('#naiyo-list').innerHTML = NAIYO.map(n => `<option value="${n}">`).join('');
+  const GAS_NOTE = '立て替えたガソリン代は「燃料費」です。自分の車で走った分を「車で走った分を入れる」（走行距離×単価）で出す時は、同じ分をレシートでも送らないでください（二重になります）。';
+  const ST = { sent: ['送った', 'st-sent'], ok: ['経理が受け取った', 'st-ok'], back: ['戻された', 'st-back'] };
+  const stChip = s => `<span class="chip ${(ST[s] || ST.sent)[1]}">${(ST[s] || ST.sent)[0]}</span>`;
+  const opt = (list, v, ph) => (ph ? `<option value="">${ph}</option>` : '') + list.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const payeeOpts = v => '<option value="">選んでください</option>' + `<optgroup label="よく使う取引先（自動で足されます）">${payees.map(p => `<option ${p === v ? 'selected' : ''}>${esc(p)}</option>`).join('')}</optgroup>` + '<option value="__other">一覧にない（入力する）</option>';
+  const lastAnken = () => { try { const v = localStorage.getItem('keihi_anken') || ''; return ANKEN.includes(v) ? v : ''; } catch (e) { return ''; } };
+  const keepAnken = v => { try { localStorage.setItem('keihi_anken', v); } catch (e) {} };
+
+  const sheet = $('#sheet'), panel = $('#sheet-panel');
+  const openSheet = html => { panel.innerHTML = html; ui.sheet.open(sheet); };
+  const closeSheet = () => ui.sheet.close(sheet);
+  sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
+  /** 押してから終わるまで、同じボタンを二度押せないようにする */
+  async function once(btn, fn) {
+    if (btn.disabled) return; btn.disabled = true;
+    try { await fn(); } catch (e) { fail(e); } finally { btn.disabled = false; }
+  }
+
+  // ---- タブ（経理の人にだけ出る） ----
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === b.dataset.tab));
+    if (b.dataset.tab === 'keiri') loadKeiri(kMonth || today.slice(0, 7)); else renderMine();
+  }));
+
+  // ================= 社員の画面 =================
+  function renderMine() {
+    const mine = items.slice().sort((a, b) => b.date.localeCompare(a.date) || String(b.at).localeCompare(String(a.at)));
+    $('#my-list').innerHTML = mine.length ? mine.map(i => `
+      <div class="card">
+        <div class="row"><span class="amt">${yen(i.amount)}</span><span class="grow"></span>${stChip(i.status)}</div>
+        <div class="meta">${md(i.date)}　${esc(i.payee)}　${esc(i.naiyo)}</div>
+        <div class="meta">${esc(i.kamoku)}　／　${esc(i.anken)}</div>
+        ${i.status === 'back' ? `<div class="back-reason">経理より：${esc(i.reason)}</div>` : ''}
+        ${i.status === 'ok' && !i.hasPhoto ? '' : `<div class="row tools">
+          ${i.hasPhoto ? `<button class="mini uk-press" data-myphoto="${esc(i.id)}">🧾 写真</button>` : ''}<span class="grow"></span>
+          ${i.status === 'back' && i.kind !== '車' ? `<button class="mini go uk-press" data-fix="${esc(i.id)}">直して送り直す</button>` : ''}
+          ${i.status !== 'ok' ? `<button class="mini uk-press" data-drop="${esc(i.id)}">取り下げる</button>` : ''}</div>`}
+      </div>`).join('') : '<p class="sub">まだありません</p>';
+    document.querySelectorAll('[data-myphoto]').forEach(b => b.onclick = () => once(b, () => showPhoto(items.find(i => i.id === b.dataset.myphoto))));
+    document.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => fixSheet(items.find(i => i.id === b.dataset.fix)));
+    document.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => dropAsk(items.find(i => i.id === b.dataset.drop)));
+  }
+
+  function dropAsk(it) {
+    openSheet(`<h2 style="margin-top:0">取り下げますか</h2>
+      <p class="sub">${md(it.date)}　${esc(it.payee)}　${esc(it.naiyo)}　${yen(it.amount)}<br>経理の画面からも消えます。</p>
+      <div class="uk-acts"><button class="uk-press" id="dr-no">やめる</button><button class="uk-ok uk-press" id="dr-yes">取り下げる</button></div>`);
+    $('#dr-no').onclick = closeSheet;
+    $('#dr-yes').onclick = e => once(e.currentTarget, async () => {
+      const j = await api({ action: 'cancel', ids: [it.id] });
+      items = items.filter(i => i.id !== it.id); me.lastKm = j.lastKm ?? me.lastKm;
+      closeSheet(); renderMine(); ui.toast('取り下げました');
+    });
+  }
+
+  // ---- 撮る ----
+  $('#shoot').addEventListener('click', () => { $('#file').value = ''; $('#file').click(); });
+  $('#file').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    try {
+      const ph = await loadPhoto(f);
+      if (ph.dark || ph.blur) photoWarn(ph); else readReceipt(ph);
+    } catch (err) { fail(new Error('bad_image')); }
+  });
+
+  /** 写真を小さくして（長い辺 1800 まで）、暗さとぼけを見る */
+  async function loadPhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.85);
+      // 小さくした白黒で、明るさの平均と、線のくっきり具合を見る
+      const w = 240, h = Math.max(1, Math.round(c.height * w / c.width)), s = document.createElement('canvas'); s.width = w; s.height = h;
+      const sx = s.getContext('2d'); sx.drawImage(c, 0, 0, w, h);
+      const px = sx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+      let sum = 0;
+      for (let i = 0; i < w * h; i++) { g[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]; sum += g[i]; }
+      let lap = 0, lap2 = 0, n = 0;
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, v = g[i - 1] + g[i + 1] + g[i - w] + g[i + w] - 4 * g[i]; lap += v; lap2 += v * v; n++; }
+      const sharp = n ? lap2 / n - (lap / n) ** 2 : 999;
+      return { dataUrl, dark: sum / (w * h) < 70, blur: sharp < 25 };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  function photoWarn(ph) {
+    openSheet(`<div class="warnbox"><b>${ph.dark ? '写真が暗いようです' : '写真がぼやけているようです'}</b>明るい所で、領収書全体が入るように撮り直すと、手で選ぶ所が減ります。</div>
+      <img class="shot" src="${ph.dataUrl}" alt="撮った写真" style="max-height:50vh;object-fit:contain">
+      <div class="uk-acts"><button class="uk-press" id="pw-retake">撮り直す</button><button class="uk-ok uk-press" id="pw-go">このまま進む</button></div>`);
+    $('#pw-retake').onclick = () => { closeSheet(); $('#shoot').click(); };
+    $('#pw-go').onclick = () => { closeSheet(); readReceipt(ph); };
+  }
+
+  async function readReceipt(ph) {
+    $('#staff-home').hidden = true; $('#staff-check').hidden = false; window.scrollTo(0, 0);
+    $('#check-back').onclick = goHome;
+    $('#check-body').innerHTML = `<p class="sub"><span class="uk-spin"></span>　読み取っています…（10秒ほどかかります）</p><div id="skel"></div>`;
+    ui.skeleton($('#skel'), 3);
+    const my = ++readSeq;
+    try {
+      const j = await api({ action: 'read', image: ph.dataUrl.split(',')[1] });
+      if (my !== readSeq) return; // 待っている間に「やめる」を押した・別の入力を始めた
+      startCheck({ photoId: j.photoId, thumb: ph.dataUrl, rows: j.rows, readFailed: j.readFailed }, false);
+    } catch (e) { if (my !== readSeq) return; fail(e); goHome(); }
+  }
+
+  $('#norcpt').addEventListener('click', () => startCheck({ photoId: '', thumb: '', rows: [{ date: today, kamoku: '旅費交通費', payee: '', naiyo: '', zei: '適格10%', amount: '', inv: '' }] }, true));
+
+  let drafts = [], current = null, readSeq = 0;
+  function startCheck(r, manual) {
+    readSeq++;
+    current = Object.assign({ manual }, r);
+    $('#staff-home').hidden = true; $('#staff-check').hidden = false; window.scrollTo(0, 0);
+    const rows = r.rows && r.rows.length ? r.rows : [{ date: '', kamoku: '', payee: '', naiyo: '', zei: '10%', amount: '', inv: '' }];
+    drafts = rows.map(x => Object.assign({ payeeHint: '' }, x, { manual }));
+    renderCheck();
+  }
+
+  function renderCheck() {
+    const r = current, manual = r.manual, many = drafts.length > 1, la = lastAnken();
+    const dups = manual ? [] : drafts.map(d => items.find(i => i.date === d.date && i.amount === Number(d.amount) && i.payee === d.payee && d.payee)).filter(Boolean);
+    $('#check-body').innerHTML = `
+      <div id="dup-box">${dups.length ? dupHtml(dups[0]) : ''}</div>
+      ${manual ? `<p class="sub">電車・ETC・定期代など、領収書が無い物を入れます。経理にわかるよう、内容に区間などを書いてください。</p>` : `
+      ${r.readFailed ? `<div class="warnbox"><b>うまく読み取れませんでした</b>写真は届いています。下の欄を手で入れて送ってください。</div>` : ''}
+      <div class="card row" style="align-items:flex-start">
+        <div class="thumb"><img class="shot" src="${r.thumb}" alt="撮った写真" id="thumb-img"></div>
+        <div class="grow sub" style="margin:0">${many ? `<b style="color:var(--ink)">1枚から ${drafts.length} 行を読み取りました。</b><br>` : ''}読み取った中身です。違う所があれば直してから送ってください。<br><span class="read-ok">✓ 読み取れた所</span>　<span style="color:var(--warn);font-weight:700;font-size:12px">■ 選んでほしい所</span><br>写真を押すと大きく見られます。</div>
+      </div>`}
+      <div class="field ${la ? '' : 'unread'}" id="w-anken"><label>案件名（どの現場の費用か）${many ? '　※全部の行に入ります' : ''}</label><select id="f-anken">${opt(ANKEN, la, '選んでください')}</select><div class="hint">${la ? '前に選んだ現場を入れてあります。違う時は選び直してください' : '一覧から選んでください'}</div></div>
+      ${drafts.map((d, k) => entryHtml(d, k, many)).join('')}
+      <p class="sub">自分で立て替えた物を送ります。会社のカードで払った物は、今はこのアプリでは扱いません。</p>
+      <div class="stick"><button class="btn uk-press" id="f-cancel">やめる</button><button class="btn primary uk-press uk-strong" id="f-send">経理に送る${many ? `（${drafts.length}行）` : ''}</button></div>`;
+    ui.enter($('#check-body'));
+    const ti = $('#thumb-img'); if (ti) ti.onclick = () => bigPhoto(r.thumb, '撮った写真');
+    $('#f-anken').onchange = e => $('#w-anken').classList.toggle('unread', !e.target.value);
+    drafts.forEach((d, k) => {
+      const ps = $(`#p-${k}`), po = $(`#po-${k}`);
+      ps.onchange = () => { po.hidden = ps.value !== '__other'; $(`#wp-${k}`).classList.toggle('unread', !ps.value); if (!po.hidden) po.focus(); };
+      [['d', 'wd'], ['a', 'wa'], ['k', 'wk']].forEach(([f, w]) => { $(`#${f}-${k}`).addEventListener('change', e => $(`#${w}-${k}`).classList.toggle('unread', !e.target.value)); });
+      $(`#k-${k}`).addEventListener('change', e => { $(`#gn-${k}`).hidden = e.target.value !== '燃料費'; });
+    });
+    $('#f-cancel').onclick = $('#check-back').onclick = goHome;
+    $('#f-send').onclick = e => once(e.currentTarget, send);
+  }
+  const dupHtml = i => `<div class="warnbox"><b>同じ物を ${md(i.date)} の分として、もう送っています</b>月日・金額・取引先が同じです。二重に送っていないか確かめてください。</div>`;
+
+  function entryHtml(d, k, many) {
+    const ok = v => d.manual ? '' : v ? '<div class="read-ok">✓ 読み取りました</div>' : '<div class="hint">読み取れませんでした</div>';
+    const hintOther = !d.payee && d.payeeHint;
+    return `<div class="entry">
+      ${many ? `<div class="entry-h"><span>${k + 1}行目　${yen(d.amount)}</span><label style="font-weight:400;font-size:13px"><input type="checkbox" id="s-${k}" style="width:auto"> この行は送らない</label></div>` : ''}
+      <div class="grid2">
+        <div class="field ${d.date ? '' : 'unread'}" id="wd-${k}"><label>月日</label><input type="date" id="d-${k}" value="${esc(d.date)}" max="${today}">${ok(d.date)}</div>
+        <div class="field ${d.amount ? '' : 'unread'}" id="wa-${k}"><label>金額（円）</label><input type="number" inputmode="numeric" id="a-${k}" value="${esc(d.amount)}">${ok(d.amount)}</div>
+      </div>
+      <div class="field ${d.payee ? '' : 'unread'}" id="wp-${k}"><label>取引先</label>
+        <select id="p-${k}">${payeeOpts(d.payee)}</select><input id="po-${k}" placeholder="取引先を入力" ${hintOther ? '' : 'hidden'} value="${esc(d.payeeHint || '')}" maxlength="60" style="margin-top:6px">
+        <div class="hint">${d.manual ? '一覧から選ぶか、入力してください' : d.payee ? '<span class="read-ok">✓ 読み取りました</span>' : hintOther ? '一覧に無い店のようです。名前が合っているか見てください' : '読み取れませんでした。一覧から選んでください'}</div></div>
+      <div class="field"><label>内容</label><input id="n-${k}" value="${esc(d.naiyo)}" list="naiyo-list" maxlength="100" placeholder="例：小田原→国府津、駐車場代">
+        <div class="hint">${d.manual ? '電車は「乗った駅→降りた駅」を書いてください' : d.naiyo ? '読み取った中身から入れました' : '何の費用かを書いてください'}</div></div>
+      <div class="grid2">
+        <div class="field ${d.kamoku ? '' : 'unread'}" id="wk-${k}"><label>科目</label><select id="k-${k}">${opt(KAMOKU, d.kamoku, d.kamoku ? '' : '選んでください')}</select><div class="hint">${d.manual ? '' : d.kamoku ? '中身から当てました' : '当てられませんでした'}</div></div>
+        <div class="field"><label>税区</label><select id="z-${k}">${opt(ZEI, d.zei)}</select><div class="hint">${d.manual ? '' : d.inv ? '登録番号あり→適格' : '登録番号なし'}</div></div>
+      </div>
+      <div class="warnbox" id="gn-${k}" style="margin:0" ${d.kamoku === '燃料費' ? '' : 'hidden'}>${GAS_NOTE}</div>
+    </div>`;
+  }
+  // 一覧に無い店の名前を読み取れた時は、「一覧にない」を選んだ形にしておく
+  const _render = renderCheck;
+  renderCheck = function () { _render(); drafts.forEach((d, k) => { if (!d.payee && d.payeeHint) $(`#p-${k}`).value = '__other'; }); };
+
+  async function send() {
+    const anken = $('#f-anken').value;
+    if (!anken) { $('#w-anken').classList.add('unread'); $('#w-anken').scrollIntoView({ block: 'center' }); ui.toast('案件名を選んでください', { error: true }); return; }
+    const rows = [];
+    const stop = (k, w, msg) => { const el = $(`#${w}-${k}`); if (el) { el.classList.add('unread'); el.scrollIntoView({ block: 'center' }); } ui.toast((drafts.length > 1 ? `${k + 1}行目：` : '') + msg, { error: true }); };
+    for (let k = 0; k < drafts.length; k++) {
+      if ($(`#s-${k}`) && $(`#s-${k}`).checked) continue; // 仕事でない分など、送らない行
+      const ps = $(`#p-${k}`), po = $(`#po-${k}`);
+      const date = $(`#d-${k}`).value, amount = Number($(`#a-${k}`).value), payee = (ps.value === '__other' ? po.value : ps.value).trim(), naiyo = $(`#n-${k}`).value.trim(), kamoku = $(`#k-${k}`).value;
+      if (!date) return stop(k, 'wd', '月日を入れてください');
+      if (date > today) return stop(k, 'wd', '月日が先の日付になっています');
+      if (!(amount > 0) || Math.round(amount) !== amount) return stop(k, 'wa', '金額を入れてください');
+      if (!payee) return stop(k, 'wp', '取引先を選んでください');
+      if (!naiyo) return stop(k, 'n', '内容を入れてください');
+      if (!kamoku) return stop(k, 'wk', '科目を選んでください');
+      rows.push({ date, kamoku, anken, payee, naiyo, zei: $(`#z-${k}`).value, amount, inv: drafts[k].inv || '', photoId: current.photoId || '', kind: current.manual ? '領収書なし' : '領収書' });
+    }
+    if (!rows.length) { ui.toast('送る行がありません。やめる時は「やめる」を押してください', { error: true }); return; }
+    // 直した後の中身で、もう一度、二重でないか見る（1回目は知らせるだけ。もう一度押せば送れる）
+    const dup = rows.map(o => items.find(i => i.date === o.date && i.amount === o.amount && i.payee === o.payee)).find(Boolean);
+    const key = rows.map(o => o.date + o.amount + o.payee).join('|');
+    if (dup && current.dupSeen !== key) {
+      current.dupSeen = key; $('#dup-box').innerHTML = dupHtml(dup); $('#dup-box').scrollIntoView({ block: 'center' });
+      ui.toast('同じ物をもう送っているようです。それでも送る時は、もう一度「経理に送る」を押してください', { error: true }); return;
+    }
+    const j = await api({ action: 'send', rows });
+    keepAnken(anken);
+    items.push(...j.items); payees = j.payees || payees;
+    goHome();
+    const ids = j.items.map(i => i.id);
+    ui.toast((ids.length > 1 ? `${ids.length}行を経理に送りました` : '経理に送りました') + (j.addedPayees && j.addedPayees.length ? `。「${j.addedPayees[0]}」をよく使う取引先に足しました` : ''),
+      { undo: () => undoSend(ids) });
+  }
+  async function undoSend(ids) {
+    try { const j = await api({ action: 'cancel', ids }); items = items.filter(i => !ids.includes(i.id)); me.lastKm = j.lastKm ?? me.lastKm; renderMine(); ui.toast('取り消しました'); }
+    catch (e) { fail(e); }
+  }
+
+  function goHome() {
+    $('#staff-check').hidden = true; $('#staff-home').hidden = false; current = null; readSeq++;
+    renderMine(); window.scrollTo(0, 0);
+  }
+
+  // ---- 戻された物を直して送り直す ----
+  function fixSheet(it) {
+    const inList = payees.includes(it.payee);
+    openSheet(`<h2 style="margin-top:0">直して送り直す</h2>
+      <div class="back-reason" style="margin-bottom:10px">経理より：${esc(it.reason)}</div>
+      <div class="grid2">
+        <div class="field"><label>月日</label><input type="date" id="x-date" value="${esc(it.date)}" max="${today}"></div>
+        <div class="field"><label>金額（円）</label><input type="number" inputmode="numeric" id="x-amount" value="${esc(it.amount)}"></div>
+      </div>
+      <div class="field"><label>案件名</label><select id="x-anken">${opt(ANKEN.includes(it.anken) ? ANKEN : [it.anken].concat(ANKEN), it.anken)}</select></div>
+      <div class="field"><label>取引先</label><select id="x-payee">${payeeOpts(inList ? it.payee : '')}</select><input id="x-payee-o" value="${inList ? '' : esc(it.payee)}" ${inList ? 'hidden' : ''} maxlength="60" placeholder="取引先を入力" style="margin-top:6px"></div>
+      <div class="field"><label>内容</label><input id="x-naiyo" value="${esc(it.naiyo)}" list="naiyo-list" maxlength="100"></div>
+      <div class="grid2">
+        <div class="field"><label>科目</label><select id="x-kamoku">${opt(KAMOKU, it.kamoku)}</select></div>
+        <div class="field"><label>税区</label><select id="x-zei">${opt(ZEI, it.zei)}</select></div>
+      </div>
+      <div class="uk-acts"><button class="uk-press" id="x-cancel">やめる</button><button class="uk-ok uk-press" id="x-send">送り直す</button></div>`);
+    const ps = $('#x-payee'), po = $('#x-payee-o');
+    if (!inList) ps.value = '__other';
+    ps.onchange = () => { po.hidden = ps.value !== '__other'; if (!po.hidden) po.focus(); };
+    $('#x-cancel').onclick = closeSheet;
+    $('#x-send').onclick = e => once(e.currentTarget, async () => {
+      const row = { date: $('#x-date').value, amount: Number($('#x-amount').value), anken: $('#x-anken').value, payee: (ps.value === '__other' ? po.value : ps.value).trim(),
+                    naiyo: $('#x-naiyo').value.trim(), kamoku: $('#x-kamoku').value, zei: $('#x-zei').value };
+      if (!row.date || !(row.amount > 0) || !row.payee || !row.naiyo) { ui.toast('空いている所を入れてください', { error: true }); return; }
+      const j = await api({ action: 'resend', id: it.id, row });
+      items = items.map(i => i.id === it.id ? j.item : i); payees = j.payees || payees;
+      closeSheet(); renderMine(); ui.toast('送り直しました');
+    });
+  }
+
+  // ---- 車で走った分：今の「自動車運行記録書」と同じ（走行前km・走行後km・行き先・用務、ガソリン代＝走行距離×単価、端数は切り上げ） ----
+  const carYen = km => Math.ceil(Math.round(km * KM_YEN * 1000) / 1000);
+  $('#car').addEventListener('click', () => {
+    openSheet(`<h2 style="margin-top:0">車で走った分を入れる</h2>
+      <p class="sub">今の「自動車運行記録書」と同じです。メーターの数字を入れると、ガソリン代（走行距離 × ${KM_YEN}円）を計算します。</p>
+      <div class="grid2">
+        <div class="field"><label>日</label><input type="date" id="c-date" value="${today}" max="${today}"></div>
+        <div class="field"><label>用務（現場）</label><select id="c-anken">${opt(ANKEN, lastAnken(), '選んでください')}</select></div>
+      </div>
+      <div class="field"><label>行き先</label><input id="c-route" maxlength="80" placeholder="例：自宅→小田原→現場→自宅"><div class="hint">小田原営業所は「小田原」と書きます</div></div>
+      <div class="grid2">
+        <div class="field"><label>走行前 km</label><input type="number" inputmode="numeric" id="c-from" value="${me.lastKm || ''}"><div class="hint">${me.lastKm ? '前回の続きを入れてあります' : '走る前のメーターの数字'}</div></div>
+        <div class="field"><label>走行後 km</label><input type="number" inputmode="numeric" id="c-to" placeholder="メーターの数字"></div>
+      </div>
+      <div class="card" id="c-calc" style="margin:0 0 4px">走行後 km を入れると計算します</div>
+      <p class="sub" style="margin:6px 0 0">この分のガソリン代を、レシートでも送らないでください（二重になります）。</p>
+      <div class="uk-acts"><button class="uk-press" id="c-cancel">やめる</button><button class="uk-ok uk-press" id="c-send">経理に送る</button></div>`);
+    const calc = () => {
+      const from = Number($('#c-from').value), to = Number($('#c-to').value), km = to - from;
+      const ok = $('#c-from').value !== '' && $('#c-to').value !== '' && km > 0 && km <= 2000 && Math.round(km) === km;
+      $('#c-calc').innerHTML = ok ? `走行距離 <b>${km} km</b> × ${KM_YEN}円 ＝ <b class="amt">${yen(carYen(km))}</b>` : '走行後 km を入れると計算します';
+      return ok ? km : 0;
+    };
+    $('#c-to').oninput = $('#c-from').oninput = calc;
+    $('#c-cancel').onclick = closeSheet;
+    $('#c-send').onclick = e => once(e.currentTarget, async () => {
+      const km = calc(), anken = $('#c-anken').value, route = $('#c-route').value.trim(), date = $('#c-date').value;
+      if (!date) { ui.toast('日を入れてください', { error: true }); return; }
+      if (!anken) { ui.toast('用務（現場）を選んでください', { error: true }); return; }
+      if (!route) { ui.toast('行き先を入れてください', { error: true }); return; }
+      if (!km) { ui.toast('メーターの数字を確かめてください（1日に2000kmまで）', { error: true }); return; }
+      const j = await api({ action: 'send', rows: [{ date, kamoku: '旅費交通費', anken, payee: '自分の車', naiyo: `${route}（${km}km）`, zei: '10%', amount: carYen(km), kind: '車', kmFrom: Number($('#c-from').value), kmTo: Number($('#c-to').value) }] });
+      keepAnken(anken);
+      items.push(...j.items); me.lastKm = j.lastKm ?? me.lastKm;
+      closeSheet(); renderMine();
+      const ids = j.items.map(i => i.id);
+      ui.toast('経理に送りました', { undo: () => undoSend(ids) });
+    });
+  });
+
+  // ---- 写真を見る ----
+  function bigPhoto(src, title) {
+    openSheet(`<h2 style="margin-top:0">${esc(title)}</h2><img class="shot" src="${src}" alt="領収書の写真">
+      <p class="sub" style="margin-top:8px">紙の領収書は、今までどおり会社に残します。</p><div class="uk-acts"><button class="uk-press" id="ph-close">閉じる</button></div>`);
+    $('#ph-close').onclick = closeSheet;
+  }
+  async function showPhoto(it) {
+    const j = await api({ action: 'photo', id: it.id });
+    bigPhoto(`data:image/jpeg;base64,${j.data}`, `${it.who} さんの領収書（${md(it.date)}　${yen(it.amount)}）`);
+  }
+
+  // ================= 経理の画面 =================
+  const monthLabel = m => { const p = m.split('-'); return `${p[0]}年${+p[1]}月分`; };
+  async function loadKeiri(month) {
+    if (!kLoaded) $('#k-rows').innerHTML = '<tr><td colspan="11" class="muted"><span class="uk-spin"></span>　読み込んでいます…</td></tr>';
+    try {
+      const j = await api({ action: 'k_list', month });
+      kItems = j.items; kMonth = j.month; kMonths = j.months; kLoaded = true;
+      $('#k-month').innerHTML = kMonths.map(m => `<option value="${m}" ${m === kMonth ? 'selected' : ''}>${monthLabel(m)}</option>`).join('');
+      renderKeiri();
+    } catch (e) { $('#k-rows').innerHTML = `<tr><td colspan="11" class="muted">${esc(errText(e))}</td></tr>`; $('#k-cards').innerHTML = ''; }
+  }
+  $('#k-month').onchange = e => loadKeiri(e.target.value);
+  $('#k-person').onchange = () => renderKeiri();
+
+  const kPeople = () => { const m = new Map(); kItems.forEach(i => m.set(i.userId, i.who)); return [...m]; };
+  function renderKeiri() {
+    const sel = $('#k-person'), cur = sel.value;
+    sel.innerHTML = '<option value="">全員</option>' + kPeople().map(([id, n]) => `<option value="${esc(id)}" ${id === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    const list = kItems.filter(i => !sel.value || i.userId === sel.value).sort((a, b) => a.who.localeCompare(b.who, 'ja') || a.date.localeCompare(b.date));
+    const c = s => list.filter(i => i.status === s).length;
+    $('#k-counts').innerHTML = `<div class="count">まだ見ていない<b>${c('sent')}</b></div><div class="count">受け取った<b>${c('ok')}</b></div><div class="count">戻した<b>${c('back')}</b></div><div class="count">合計<b>${yen(list.reduce((s, i) => s + i.amount, 0))}</b></div>`;
+    const acts = i => i.status === 'sent'
+      ? `<div class="acts"><button class="btn ok uk-press" data-ok="${esc(i.id)}">受け取る</button><button class="btn ng uk-press" data-back="${esc(i.id)}">戻す</button></div>`
+      : `<button class="btn uk-press" data-undo="${esc(i.id)}" style="padding:6px 10px;font-size:13px">元に戻す</button>`;
+    const photo = i => i.hasPhoto ? `<button class="photo-btn uk-press" data-photo="${esc(i.id)}">🧾 見る</button>` : '<span class="muted" style="font-size:12px">なし</span>';
+    $('#k-rows').innerHTML = list.map(i => `<tr>
+      <td>${photo(i)}</td><td>${esc(i.who)}</td><td>${md(i.date)}</td><td>${esc(i.kamoku)}</td><td>${esc(i.anken)}</td><td>${esc(i.payee)}</td><td>${esc(i.naiyo)}</td>
+      <td>${esc(i.zei)}</td><td class="num">${yen(i.amount)}</td><td>${stChip(i.status)}${i.status === 'back' ? `<div class="muted" style="font-size:11px">${esc(i.reason)}</div>` : ''}</td><td>${acts(i)}</td></tr>`).join('') || '<tr><td colspan="11" class="muted">まだありません</td></tr>';
+    $('#k-cards').innerHTML = list.map(i => `<div class="card">
+      <div class="row"><span class="amt">${yen(i.amount)}</span><span class="grow muted" style="font-size:13px">${esc(i.who)}</span>${stChip(i.status)}</div>
+      <div class="meta">${md(i.date)}　${esc(i.kamoku)}　${esc(i.anken)}</div>
+      <div class="meta">${esc(i.payee)}　${esc(i.naiyo)}　${esc(i.zei)}</div>
+      ${i.status === 'back' ? `<div class="back-reason">${esc(i.reason)}</div>` : ''}
+      <div class="row" style="margin-top:8px">${photo(i)}<span class="grow"></span>${acts(i)}</div></div>`).join('') || '<p class="sub">まだありません</p>';
+    const kid = id => kItems.find(i => i.id === id);
+    document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => once(b, () => setStatus(b.dataset.ok, 'ok')));
+    document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => askBack(b.dataset.back));
+    document.querySelectorAll('[data-undo]').forEach(b => b.onclick = () => once(b, () => setStatus(b.dataset.undo, 'sent')));
+    document.querySelectorAll('[data-photo]').forEach(b => b.onclick = () => once(b, () => showPhoto(kid(b.dataset.photo))));
+  }
+
+  async function setStatus(id, s, reason, quiet) {
+    const it = kItems.find(i => i.id === id); if (!it) return;
+    const before = { status: it.status, reason: it.reason };
+    const j = await api({ action: 'k_set', id, status: s, reason: reason || '' });
+    Object.assign(it, { status: j.item.status, reason: j.item.reason });
+    const mine = items.find(i => i.id === id); if (mine) Object.assign(mine, { status: it.status, reason: it.reason });
+    renderKeiri();
+    if (quiet) return;
+    ui.toast(s === 'ok' ? '受け取りました' : s === 'back' ? '戻しました。送った人のスマホに理由が出ます' : '元に戻しました',
+      { undo: () => setStatus(id, before.status, before.reason, true).then(() => ui.toast('取り消しました')).catch(fail) });
+  }
+  function askBack(id) {
+    const reasons = ['金額が領収書と違います', '月日が領収書と違います', '領収書が読めません。取り下げて、撮り直してください', '科目が違います', '案件名が違います', '同じ物が二重に届いています', '会社の経費になりません'];
+    openSheet(`<h2 style="margin-top:0">戻す理由</h2><p class="sub">送った人のスマホに出ます</p>
+      <div class="pick">${reasons.map(r => `<button class="uk-press" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+      <div class="field" style="margin-top:10px"><label>ほかの理由（書く）</label><input id="bk-text" maxlength="100" placeholder="例：内容に区間を書いてください"></div>
+      <div class="uk-acts"><button class="uk-press" id="bk-cancel">やめる</button><button class="uk-ok uk-press" id="bk-send">この理由で戻す</button></div>`);
+    const go = (b, r) => once(b, async () => { if (!r) { ui.toast('理由を選ぶか、書いてください', { error: true }); return; } closeSheet(); await setStatus(id, 'back', r); });
+    panel.querySelectorAll('[data-reason]').forEach(b => b.onclick = () => go(b, b.dataset.reason));
+    $('#bk-cancel').onclick = closeSheet;
+    $('#bk-send').onclick = e => go(e.currentTarget, $('#bk-text').value.trim());
+  }
+
+  // ---- 精算書：いま提出されている「経費精算書（個人）フォーマット」と同じ並び ----
+  $('#make-sheet').onclick = () => {
+    const only = $('#k-person').value, byWho = new Map();
+    kItems.filter(i => i.status === 'ok' && (!only || i.userId === only)).forEach(i => { if (!byWho.has(i.userId)) byWho.set(i.userId, []); byWho.get(i.userId).push(i); });
+    const ym = kMonth.split('-');
+    const waiting = kItems.filter(i => i.status === 'sent' && (!only || i.userId === only)).length;
+    const doc = [...byWho.values()].map(list => {
+      const rows = list.sort((a, b) => a.date.localeCompare(b.date));
+      const total = rows.reduce((s, i) => s + i.amount, 0);
+      const sum = (k, z) => rows.filter(i => i.kamoku === k && i.zei === z).reduce((s, i) => s + i.amount, 0);
+      const kTotal = SHEET_KAMOKU.reduce((s, k) => s + ZCOLS.reduce((t, z) => t + sum(k, z), 0), 0);
+      return `<div class="sheet-doc">
+        <div class="title">${ym[0]}年 ${+ym[1]}月分 経費精算書</div>
+        <div class="head"><span>部署名 <b>${esc(rows[0].dept || '')}</b></span><span>氏名 <b>${esc(rows[0].who)}</b></span></div>
+        <table><thead><tr><th>月日</th><th>科目</th><th>案件名</th><th>取引先</th><th>内容</th><th>税区</th><th>金額</th></tr></thead>
+        <tbody>${rows.map(i => `<tr><td>${md(i.date)}</td><td>${esc(i.kamoku)}</td><td>${esc(i.anken)}</td><td>${esc(i.payee)}</td><td>${esc(i.naiyo)}</td><td>${esc(i.zei)}</td><td class="num">${num(i.amount)}</td></tr>`).join('')}
+        <tr><td colspan="5" style="font-size:11px">領収書の写真はアプリに保存しています</td><th>合計</th><td class="num"><b>${num(total)}</b></td></tr></tbody></table>
+        <table class="kei"><caption>【経理確認欄】</caption><thead><tr><th>科目リスト</th><th>合計金額</th>${ZCOLS.map(z => `<th>${z}</th>`).join('')}</tr></thead>
+        <tbody>${SHEET_KAMOKU.map(k => `<tr><td>${k}</td><td class="num">${num(ZCOLS.reduce((s, z) => s + sum(k, z), 0))}</td>${ZCOLS.map(z => `<td class="num">${num(sum(k, z))}</td>`).join('')}</tr>`).join('')}
+        <tr><th>合計</th><td class="num"><b>${num(kTotal)}</b></td>${ZCOLS.map(z => `<td class="num">${num(SHEET_KAMOKU.reduce((s, k) => s + sum(k, z), 0))}</td>`).join('')}</tr></tbody></table>
+        <div class="sign"><div>差異 <span class="${total - kTotal ? '' : 'diff-ok'}">${total - kTotal}</span></div><div>承認</div><div>経理確認</div><div>支払日</div></div>
+      </div>`;
+    }).join('');
+    openSheet(`<h2 style="margin-top:0">精算書（エクセル）を出す</h2>
+      <p class="sub">いま提出されている「経費精算書（個人）フォーマット」と同じ並びで、受け取った物を1人1シートにします（エクセルは1つのファイル）。科目と税区は一覧から選ぶので、経理確認欄の「差異」は 0 になります。</p>
+      ${waiting ? `<div class="warnbox"><b>まだ見ていない物が ${waiting} 件あります</b>精算書に入るのは「受け取った」物だけです。</div>` : ''}
+      ${doc || '<p class="sub">受け取った物がまだありません。先に「受け取る」を押してください。</p>'}
+      <div class="uk-acts"><button class="uk-press" id="sd-close">閉じる</button><button class="uk-ok uk-press" id="sd-dl" ${doc ? '' : 'disabled'}>エクセルで保存</button></div>`);
+    $('#sd-close').onclick = closeSheet;
+    $('#sd-dl').onclick = e => once(e.currentTarget, async () => {
+      ui.toast('エクセルを作っています…（20秒ほどかかります）');
+      const j = await api({ action: 'k_sheet', month: kMonth, userId: only });
+      const bin = atob(j.data), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      save(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), j.name);
+      ui.toast('エクセルを保存しました');
+    });
+  };
+  function save(blob, name) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  // ---- JDLに入れる形：いま JDL の「仕訳データ入力」に入っている形（月末の日付・借方=科目・貸方=3221未払費用・摘要=「名前　経費」） ----
+  function jdlRows() {
+    const groups = {};
+    kItems.filter(i => i.status === 'ok').forEach(i => {
+      const z = JDL_ZEI[i.zei] || ['', ''];
+      const key = [i.userId, i.kamoku, z.join('/')].join('|');
+      (groups[key] ||= { who: i.who, kamoku: i.kamoku, zei: z, amount: 0 }).amount += i.amount;
+    });
+    return Object.values(groups).sort((a, b) => a.who.localeCompare(b.who, 'ja') || SHEET_KAMOKU.indexOf(a.kamoku) - SHEET_KAMOKU.indexOf(b.kamoku));
+  }
+  $('#make-jdl').onclick = () => {
+    const rows = jdlRows(), p = kMonth.split('-'), last = new Date(+p[0], +p[1], 0).getDate();
+    openSheet(`<h2 style="margin-top:0">JDLに入れる形（${monthLabel(kMonth)}）</h2>
+      <p class="sub">いま JDL の「仕訳データ入力」に、月末の日付で人ごと・科目ごとの合計が入っている形と同じです。受け取った物だけを足しています。JDL がファイルを取り込めるかは、まだ確かめられていません。今は、この表を見ながら打つか、CSV を保存して使ってください。</p>
+      ${rows.length ? `<div class="sheet-doc"><table><thead><tr><th>日</th><th>借方</th><th>貸方</th><th>金額</th><th>摘要</th><th>課区</th><th>税区</th></tr></thead><tbody>
+        ${rows.map(g => `<tr><td>${last}</td><td>${JDL_CODE[g.kamoku] || '？'} ${esc(g.kamoku)}</td><td>3221 未払費用</td><td class="num">${num(g.amount)}</td><td>${esc(g.who)}　経費</td><td>${g.zei[0]}</td><td>${g.zei[1]}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="sub">受け取った物がまだありません。先に「受け取る」を押してください。</p>'}
+      <div class="uk-acts"><button class="uk-press" id="jd-close">閉じる</button><button class="uk-ok uk-press" id="jd-csv" ${rows.length ? '' : 'disabled'}>CSVで保存</button></div>`);
+    $('#jd-close').onclick = closeSheet;
+    $('#jd-csv').onclick = () => {
+      const q = v => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+      const lines = [['月', '日', '借方コード', '借方科目', '貸方コード', '貸方科目', '金額', '摘要', '課区', '税区']]
+        .concat(rows.map(g => [+p[1], last, JDL_CODE[g.kamoku] || '', g.kamoku, '3221', '未払費用', g.amount, g.who + '　経費', g.zei[0], g.zei[1]]));
+      save(new Blob(['﻿' + lines.map(l => l.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), `${monthLabel(kMonth)}_経費_JDL用.csv`);
+      ui.toast('CSVを保存しました');
+    };
+  };
+
+  // ================= 始める =================
+  async function start() {
+    const j = await api({ action: 'init' });
+    me = j.me; KAMOKU = j.kamoku; ZEI = j.zei; ANKEN = j.anken; payees = j.payees; KM_YEN = j.kmYen; today = j.today; items = j.items;
+    $('#me-line').textContent = `${me.dept ? me.dept + '　' : ''}${me.name} さん ／ ${+today.slice(5, 7)}月分`;
+    if (j.notice) { $('#notice-text').textContent = j.notice; $('#notice').hidden = false; }
+    $('#home-main').hidden = true; $('#home-buttons').hidden = false;
+    $('#tabs').hidden = !me.keiri;
+    renderMine(); ui.enter($('#my-list'));
+  }
+  window.addEventListener('load', async () => {
+    try {
+      if (DEMO) { $('#demo-note').hidden = false; }
+      else {
+        await woff.init({ woffId: CONFIG.woffId });
+        if (!woff.isInClient() && !woff.isLoggedIn()) { woff.login(); return; }
+        token = woff.getAccessToken();
+      }
+      await start();
+    } catch (e) {
+      $('#home-main').innerHTML = `<p class="msg">${ERR[e.message] ? esc(ERR[e.message]) : 'ラインワークスのアプリから開いてください。<br>（' + esc(e.message || e) + '）'}</p>`;
+    }
+  });
+  // 画面に戻ってきた時、送った物の状態（受け取った・戻された）を取り直す
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !me || current || sheet.classList.contains('uk-on')) return;
+    api({ action: 'init' }).then(j => { items = j.items; payees = j.payees; me.lastKm = j.me.lastKm; renderMine(); }).catch(() => {});
+  });
+})();
+</script>
+</body>
+</html>
